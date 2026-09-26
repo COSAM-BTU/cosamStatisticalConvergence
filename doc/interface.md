@@ -1,7 +1,7 @@
 # Interface reference
 
 Every dictionary entry the `statisticalConvergence` function object reads, and every quantity
-it reports. Defaults are those compiled into the code.
+it reports. Defaults are those compiled into the code (release 1.2).
 
 ## Top-level entries
 
@@ -9,42 +9,57 @@ it reports. Defaults are those compiled into the code.
 |---|---|---|---|
 | `type` | word | — | `statisticalConvergence` |
 | `libs` | list | — | `(cosamStatisticalConvergence)` |
+| `writeControl`, `writeInterval` | — | — | Standard function-object entries; they set the evaluation interval. Use `runTime` or `adjustableRunTime` to evaluate at fixed intervals of simulated time, `timeStep` to evaluate every `N` time steps. |
 | `sampleInterval` | label | `1` | Record each signal every `N` time steps. |
 | `minSamples` | label | `100` | No statistics are formed below this many recorded samples. |
-| `tolMean` | scalar | `0.01` | Target for the relative 95% half-width of the mean. Used only for the `samplingAdequate` flag printed by `statConvCheck`; the function object reports the intervals themselves. |
-| `tolRms` | scalar | `0.05` | Target for the nominal relative 95% half-width of the rms interval. Used only for the same flag. |
+| `tolMean` | scalar | `0.01` | Target for the relative 95% half-width of the mean, used for the `samplingAdequate` flag of `statConvCheck` and as the default of `tolInterval`. |
+| `tolRms` | scalar | `0.05` | Target for the nominal relative 95% half-width of the rms interval (flag of `statConvCheck` only). |
+| `spectrum` | bool | `false` | Evaluate the dominant frequency of a Welch periodogram. Its direct transform costs O(N^2) per evaluation; on records that are short compared with the slowest motion it returns the first frequency bin. |
 | `signals` | dict | — | Sub-dictionary; one entry per signal, keyed by the signal name. |
 
 ## Automatic stopping
 
 | Entry | Type | Default | Meaning |
 |---|---|---|---|
-| `autoStop` | bool | `false` | Enable the plateau criterion and the write-and-stop. |
+| `autoStop` | bool | `false` | Enable the stopping test and the write-and-stop. |
+| `stopCriterion` | word | `plateau` | `plateau`, `interval` or `both` (see below). Any other value is a fatal input error. |
+| `compareWindow` | scalar | `10` | Length `w` of each averaging window of the plateau test, in time units. |
+| `tolPlateau` | scalar | `0.05` | Two consecutive windows agree when their means differ by less than `tolPlateau * max(|mean|, refScale)`. |
+| `tolInterval` | scalar | `tolMean` | Error target: the 95% half-width of the mean must be below `tolInterval * max(|mean|, refScale)`. |
+| `transientMargin` | label | `0` | If positive, a signal counts as converged only when the minimum of the transient rule lies at least this many batches inside its half-record search limit (`limitGap >= transientMargin`). |
+| `refScale` | scalar | `1` | Default reference scale of the relative tests; can be overridden per signal. |
 | `assessAfter` | scalar | `0` | Simulated time before which no stop can be issued. It does not constrain the comparison windows, which depend only on the detected transient. |
-| `compareWindow` | scalar | `10` | Length `w` of each averaging window, in time units. |
-| `tolPlateau` | scalar | `0.05` | Two consecutive windows count as agreeing when their means differ by less than `tolPlateau * max(|mean|, refScale)`. |
-| `refScale` | scalar | `1` | Scale the plateau tolerance is measured against, for example a bulk velocity. |
-| `stopConsecutive` | label | `2` | Number of successive checks that must agree before the run is stopped. |
+| `stopConsecutive` | label | `2` | Number of successive evaluations at which all gated signals must pass before the run is stopped. |
 
-A gated signal is ready when its retained record holds two windows; the two windows are the
-last `2 w` of the record, converted to samples with the mean sampling interval of the whole
-record, so the stop cannot come earlier than two windows after the detected transient end. A
-counter increases at every evaluation at which `t >= assessAfter` and all gated signals agree,
+`plateau`: a gated signal is ready when its retained record holds two windows; the two windows
+are the last `2 w` of the record, converted to samples with the mean sampling interval of the
+whole record, so a stop cannot come earlier than two windows after the detected transient end.
+The plateau test is an averaging-range insensitivity check, not an error target.
+
+`interval`: the signal passes when its 95% half-width of the mean, the quantity reported as
+`hwMean`, is below `tolInterval * max(|mean|, refScale)`. This is an error target on the
+reported uncertainty. Set `refScale` small (per signal) to judge the half-width relative to the
+mean of the signal, or to a physical scale of the signal (a dynamic pressure for a pressure) for
+an absolute target.
+
+`both`: both tests.
+
+A counter increases at every evaluation at which `t >= assessAfter` and all gated signals pass,
 is reset otherwise, and the run is stopped when it reaches `stopConsecutive`.
 
-When the minimum of the transient rule lies on its half-record search limit, the rule has not
-found the end of the transient. Version 1.x does not test for this before stopping. The log
-contains everything needed to check it after the fact:
-`python3 tools/replayGate.py log.pimpleFoam --interior` replays the rule with an interior
-minimum required, and the other options of the script replay it with a different tolerance,
-set of gated signals, settling time or number of successive checks. Use more than one gated
-signal: a single signal whose transient is misjudged can otherwise trigger an early stop.
+When the minimum of the transient rule lies on its half-record search limit (`limitGap = 0`),
+the rule has not found the end of the transient. Use `transientMargin` to require that it lies
+inside the limit; an interior minimum is necessary but not sufficient, because the rule also
+returns interior minima that remove large parts of strongly correlated stationary records. Use
+more than one gated signal: a single signal whose transient is misjudged, or that is nearly
+steady, can otherwise trigger an early stop.
 
-Scale `tolPlateau * refScale` to the variability of the gated signal, not to a global
-reference, if the plateau test is to be an active constraint rather than a permissive one. A
-tolerance set far above the window-to-window scatter of the signal is satisfied at the first
-evaluation and never fails, in which case the stopping time is fixed by the transient
-detection and the two-window confirmation rather than by the plateau test.
+Every quantity that enters these tests is logged, so the decisions of a completed run can be
+replayed offline for other tolerances, reference scales, margins and criteria:
+`python3 tools/replayGate.py log.pimpleFoam --criterion interval --tolInterval 2 --margin 20
+--gates vol_p --refScales 1e-3`. Logs of releases 1.0 and 1.1 can be replayed as well; the
+number of samples at each evaluation, which they do not log, is recovered from the time-step
+lines of the solver log.
 
 ## Per-signal entries
 
@@ -52,19 +67,24 @@ Each entry of `signals` is a dictionary whose keyword is the signal name.
 
 | Entry | Type | Default | Meaning |
 |---|---|---|---|
-| `mode` | word | `point` | `point` for a single-cell probe, `volAverage` for a volume-weighted average over the whole domain. |
+| `mode` | word | `point` | `point` for the value in the cell that contains a location, `patchAverage` for the area-weighted average over a boundary patch, `volAverage` for the volume-weighted average over the domain. Any other value is a fatal input error. |
 | `field` | word | — | Name of a registered `volScalarField` or `volVectorField`. |
-| `component` | label | `0` | Vector component. In `volAverage` mode, `-1` selects the magnitude. |
-| `location` | point | — | Probe position; required in `point` mode. The cell containing it is found once, at construction. |
+| `component` | label | `0` | Vector component; `-1` selects the magnitude (all modes). Ignored for scalar fields. |
+| `location` | point | — | Probe position; required in `point` mode. The containing cell is found once, at construction. |
+| `patch` | word | — | Patch name; required in `patchAverage` mode (a missing patch is a fatal input error). The boundary values of the field on the patch are averaged, for example the pressure over an inlet to monitor a pressure drop. |
+| `refScale` | scalar | top-level `refScale` | Reference scale of this signal in the relative tests, in the units of the signal. |
 | `autoStopGate` | bool | `true` | Whether this signal participates in the stop decision. Signals with `false` are still reported. |
 
-In parallel, a probe value is recovered by a reduction across ranks, so exactly one rank owns
-the cell and all ranks see the same value. A volume average is formed from the local
-volume-weighted sums and reduced.
+A warning is issued when a probe location is found in no cell, when it is found on more than one
+process (a location on a processor boundary, whose value would then be summed), and, once, when
+the field of a signal is not registered; such signals are recorded as zero. Check the signals in
+the log at the start of a run.
 
 ## Reported quantities
 
-Written to the log at each evaluation, that is at the write interval of the function object, per signal.
+Written to the log at each evaluation, that is at the write interval of the function object, per
+signal. The fields up to `converged` are those of releases 1.0 and 1.1; the fields after it were
+added in release 1.2.
 
 | Name | Meaning |
 |---|---|
@@ -73,19 +93,26 @@ Written to the log at each evaluation, that is at the write interval of the func
 | `transientEnd` | Time at which the initial transient is judged to end. |
 | `mean`, `rms` | Mean and fluctuation root mean square of the retained record. |
 | `Neff` | Effective number of independent samples, `nStat / T0`. |
-| `CImean` | Relative 95% half-width of the mean, from the Student-*t* quantile at `Neff - 1` degrees of freedom. |
-| `CIrms` | Relative 95% interval of the rms, from the chi-squared distribution. Reported as an asymmetric pair, because the interval is not symmetric at small `Neff`. |
-| `period` | Reciprocal of the frequency of the largest Welch bin, excluding the zero-frequency and Nyquist bins. On records that are short compared with the slowest motion this is the first bin, that is the resolution limit, not a resolved flow period. |
+| `CImean` | Relative 95% half-width of the mean, from the Student-*t* quantile at `max(Neff - 1, 0.5)` degrees of freedom. |
+| `CIrms` | Relative 95% interval of the rms, from the chi-squared distribution, as an asymmetric pair. |
+| `period` | Reciprocal of the frequency of the largest Welch bin (with `spectrum true`), otherwise `0`. |
 | `win`, `plateauRel` | Span of the two comparison windows in time units, `2 n_w dt` (zero while the retained record holds fewer than two windows), and the window-to-window difference as a fraction of `max(|mean|, refScale)`. |
-| `converged` | Whether this signal currently satisfies the plateau criterion. |
+| `converged` | Whether this signal currently passes the selected stopping test (including the margin). |
+| `nTotal` | Number of recorded samples. |
+| `limitGap` | Batches between the minimum of the transient rule and its search limit (`0` on the limit, `-1` below eight batches). |
+| `hwMean` | Absolute 95% half-width of the mean. |
+| `intervalRel` | `hwMean / max(|mean|, refScale)`, in percent. |
 
 ## Method
 
 1. **Transient.** The record is grouped into non-overlapping batches of `m = 5` samples with
    batch means `b_j`. The truncation index minimises the biased variance of the retained
-   batches divided by their number, searched over `d < n_b/2`; ties go to the smaller `d`,
-   and no truncation is attempted below eight batches. The first `d* m` samples are
-   discarded.
+   batches divided by their number, searched over `d < n_b/2`; the first minimum is taken, and
+   no truncation is attempted below eight batches. The tail variances are accumulated backwards
+   with Welford's update, so the search costs O(N) operations (release 1.2; releases 1.0 and
+   1.1 evaluated each tail directly, at O(N^2), with the same result on fluctuating signals; on
+   an exactly constant signal the recursive form returns no truncation). The first `d* m`
+   samples are discarded.
 2. **Moments.** Mean and rms of the retained record, the rms with the unbiased normalisation.
 3. **Integral time scale.** The autocorrelation, normalised by `nStat` times the unbiased
    variance, is summed from lag 1 to the last lag before it first becomes non-positive, with
@@ -93,43 +120,39 @@ Written to the log at each evaluation, that is at the write interval of the func
    inefficiency `T0 = 1 + 2 sum rho(k)`; the physical integral time is `tau = T0 dt / 2`, with
    `dt` the mean sampling interval of the whole record.
 4. **Effective sample size.** `Neff = nStat / T0`.
-5. **Intervals.** Student-*t* for the mean and chi-squared for the rms, both at `Neff - 1`
-   degrees of freedom. The quantiles are evaluated by bisection on the incomplete beta and
-   incomplete gamma functions respectively, so non-integer degrees of freedom are handled.
-6. **Spectrum.** Welch periodogram with a symmetric Hann window, fifty per cent overlap and
-   removal of each segment's mean. The segment length is `min(max(256, nStat/8), nStat/2)`,
-   so the resolution improves as the record grows.
+5. **Intervals.** Student-*t* for the mean and chi-squared for the rms, both at
+   `max(Neff - 1, 0.5)` degrees of freedom. The quantiles are evaluated by bisection on the
+   incomplete beta and incomplete gamma functions, so non-integer degrees of freedom are handled.
+6. **Spectrum (optional).** Welch periodogram with a symmetric Hann window, fifty per cent
+   overlap and removal of each segment's mean. The segment length is
+   `min(max(256, nStat/8), nStat/2)`.
 
 ## Limitations
 
-- The full history of every monitored signal is retained and the autocorrelation is recomputed
-  at each evaluation, so memory and work grow with the record. This is negligible for the
-  record lengths of a typical campaign but is not an asymptotic statement.
+- The full history of every monitored signal is retained and the statistics are recomputed at
+  each evaluation, so memory grows linearly with the record and the autocorrelation costs
+  O(N K), with K the lag of its first zero crossing. For 10^6 samples an evaluation takes about
+  1 ms for the transient search and 0.7 s for the autocorrelation (K about 1300) on one laptop
+  core; the optional spectrum is much more expensive.
 - On records that span only a few integral time scales the truncation of the autocorrelation
   sum underestimates `T0`, so `Neff` is overstated and the intervals undercover: with
   `tools/coverage.py`, records of 1 to 4.5 `T0` report a median `Neff` of 5.5 to 8.7, the 95%
   interval of the mean covers 62 to 83% of them (42 to 70% after MSER truncation), and the
-  coverage reaches 93% at 50 `T0` and the nominal level only near 100 `T0`. On long records the
-  chi-squared interval of the rms is conservative, because the variance estimate has about
-  `2 Neff` effective degrees of freedom.
-- The adequacy tolerances are relative to the local mean, which is stringent and effectively
-  unreachable for a near-zero-mean signal such as a reversed-flow probe. The stopping rule is a
-  plateau test and does not use the intervals.
+  coverage reaches 93% at 50 `T0` and the nominal level only near 100 `T0`. Records that report
+  `Neff` between 5 and 25 have the lowest coverage (`coverage.py --mode calibration`). On long
+  records the chi-squared interval of the rms is conservative, because the variance estimate
+  has about `2 Neff` effective degrees of freedom.
+- Relative tolerances are stringent for signals whose mean is close to zero; use `refScale`.
 - `stopConsecutive` counts evaluations, and the evaluation interval follows the function
   object's `writeControl`: with `timeStep` their physical spans depend on the time step, with
   `runTime` or `adjustableRunTime` they are fixed in simulated time.
-- `component -1` (magnitude) is available for `volAverage` signals only; point signals need a
-  component index of 0, 1 or 2.
 - The histories are held in memory. They are not saved across restarts, and they start afresh
   when the function-object dictionary is re-read during a run.
-- A missing field or a probe outside the mesh gives a constant zero signal, which passes the
-  plateau test; only a location outside the mesh triggers a warning. Check the gated signals in
-  the log at the start of a run.
 - The transient index returned by the marginal-standard-error rule is not invariant to the
   length of the record: on a longer record of the same signal the rule may select a later or an
   earlier truncation, and its minimum may sit on the search limit. Report the transient index
   together with the record it was obtained from.
 - The effective sample size itself depends on the record length: until the record spans many
-  multiples of the slowest time scale of the signal, the integral time scale is under-estimated
-  and `Neff` over-stated. Do not project the averaging time needed for a target precision from
-  a short record.
+  multiples of the slowest time scale of the signal, the integral time scale is underestimated
+  and `Neff` overstated. Do not project the averaging time needed for a target precision from a
+  short record.

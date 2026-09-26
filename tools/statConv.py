@@ -12,8 +12,8 @@ This is the separate Python implementation against which the compiled C++ kernel
 (src/statisticalConvergence/statConvMath.H) is verified: the two share no source and are
 compared on identical input. Method references: Oliver et al., Phys. Fluids 26:035101 (2014);
 White, Simulation 69:323 (1997); Spratt (1998) and White, Cobb & Spratt (2000) for the batched
-MSER-5 form; O'Neill et al. (15th AFMC, 2004) and Mora & Obligado, Exp. Fluids 61:199 (2020)
-for the first-zero-crossing truncation of the autocorrelation sum; Welch, IEEE Trans. Audio
+MSER-5 form; O'Neill et al. (15th AFMC, 2004) and Bergmann et al., J. Turbomach. 144:031005
+(2022) for the first-zero-crossing truncation of the autocorrelation sum; Welch, IEEE Trans. Audio
 Electroacoust. 15:70 (1967) for the periodogram.
 
 Usage:
@@ -33,20 +33,30 @@ except Exception:
 
 
 def mser(x, m=5):
-    """MSER-m initial-transient truncation. Returns truncation index in ORIGINAL samples."""
+    """MSER-m initial-transient truncation. Returns truncation index in ORIGINAL samples.
+    MSER(d) = var(b_d..)/(nb - d) over the batch means, minimised over d < nb/2 (first
+    minimum). The tail variances are accumulated backwards with Welford's update, as in the
+    compiled kernel (release 1.2); on fluctuating signals this equals the direct two-pass
+    evaluation, and on an exactly constant signal it returns 0."""
     x = np.asarray(x, float)
     nb = len(x) // m
     if nb < 8:                          # matches statConvMath.H
         return 0
-    b = x[:nb * m].reshape(nb, m).mean(axis=1)
-    n = len(b)
+    b = x[:nb * m].reshape(nb, m).mean(axis=1).tolist()
+    nd = nb // 2                        # don't truncate more than half
+    val = [0.0] * nd
+    mean = m2 = 0.0
+    for j in range(nb - 1, -1, -1):
+        z = float(nb - j)
+        delta = b[j] - mean
+        mean += delta / z
+        m2 += delta * (b[j] - mean)
+        if j < nd:
+            val[j] = (m2 / z) / z
     best_d, best_val = 0, math.inf
-    for d in range(0, n // 2):          # don't truncate more than half
-        y = b[d:]
-        z = len(y)
-        val = y.var(ddof=0) / z          # MSER(d) = sum(y-ybar)^2 / z^2 = var/z
-        if val < best_val:
-            best_val, best_d = val, d
+    for d in range(nd):
+        if val[d] < best_val:
+            best_val, best_d = val[d], d
     return best_d * m
 
 

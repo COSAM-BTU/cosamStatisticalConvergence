@@ -59,6 +59,18 @@ functions
         tolMean         0.01;   // 95% interval on the mean, relative to |mean|
         tolRms          0.05;   // 95% interval on the rms, relative to rms
 
+        // Optional stopping rule (release 1.2). Evaluate in simulated time with
+        // writeControl adjustableRunTime/runTime if the time step varies.
+        autoStop        false;
+        stopCriterion   plateau;  // plateau | interval | both
+        compareWindow   0.1;      // length of each comparison window (time)
+        tolPlateau      0.01;     // relative to max(|mean|, refScale)
+        tolInterval     0.01;     // 95% half-width target, relative to max(|mean|, refScale)
+        transientMargin 0;        // batches the MSER minimum must lie inside its search limit
+        refScale        1;        // default reference scale; may be set per signal
+        assessAfter     0;
+        stopConsecutive 2;
+
         signals
         {
             // volume-weighted average of |U| over the whole domain:
@@ -77,6 +89,26 @@ functions
                 field       U;
                 component   0;
                 location    (0.05 0.09 0.005);
+            }
+
+            // velocity magnitude at the same probe (component -1)
+            probeUmag
+            {
+                mode        point;
+                field       U;
+                component   -1;
+                location    (0.05 0.09 0.005);
+                autoStopGate false;
+            }
+
+            // area-weighted average of p over a patch, with its own reference scale
+            pLid
+            {
+                mode        patchAverage;
+                patch       movingWall;
+                field       p;
+                refScale    0.1;
+                autoStopGate false;
             }
         }
     }

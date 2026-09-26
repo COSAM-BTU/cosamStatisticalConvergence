@@ -175,7 +175,12 @@ inline scalar chi2Quantile(const scalar p, const scalar nu)
     return 0.5*(lo + hi);
 }
 
-// MSER-m (m=5) initial-transient truncation index (in original samples)
+// MSER-m (m=5) initial-transient truncation index (in original samples).
+// MSER(d) = var(b_d .. b_{nb-1})/(nb - d) over the batch means b_j, minimised over
+// d < nb/2 (the first minimum is taken). The variance of every tail is accumulated
+// backwards with Welford's update, so the search costs O(nb) operations instead of the
+// O(nb^2) of a direct two-pass evaluation (release 1.1). On fluctuating signals both give
+// the same index; on an exactly constant signal this form returns 0.
 inline label mserTruncation(const UList<scalar>& x)
 {
     const label m = 5;
@@ -188,29 +193,35 @@ inline label mserTruncation(const UList<scalar>& x)
         for (label k = 0; k < m; ++k) s += x[j*m + k];
         b[j] = s/m;
     }
-    label bestD = 0; scalar bestVal = GREAT;
-    for (label d = 0; d < nb/2; ++d)
+    const label nd = nb/2;
+    scalarField val(nd, Zero);
+    scalar mean = 0, M2 = 0;
+    for (label j = nb - 1; j >= 0; --j)
     {
-        const label z = nb - d;
-        scalar mean = 0;
-        for (label j = d; j < nb; ++j) mean += b[j];
-        mean /= z;
-        scalar var = 0;
-        for (label j = d; j < nb; ++j) var += sqr(b[j] - mean);
-        var /= z;
-        const scalar val = var/z;
-        if (val < bestVal) { bestVal = val; bestD = d; }
+        const scalar z = scalar(nb - j);
+        const scalar delta = b[j] - mean;
+        mean += delta/z;
+        M2 += delta*(b[j] - mean);
+        if (j < nd) val[j] = (M2/z)/z;
+    }
+    label bestD = 0; scalar bestVal = GREAT;
+    for (label d = 0; d < nd; ++d)
+    {
+        if (val[d] < bestVal) { bestVal = val[d]; bestD = d; }
     }
     return bestD*m;
 }
 
 // Full analysis on a scalar series with mean sampling interval dt.
+// With spectrum = false the Welch estimate of the dominant frequency, whose direct
+// transform costs O(N^2), is skipped and dominantFreq is returned as 0.
 inline Result analyse
 (
     const UList<scalar>& all,
     const scalar dt,
     const scalar tolMean,
-    const scalar tolRms
+    const scalar tolRms,
+    const bool spectrum = true
 )
 {
     Result r;
@@ -234,7 +245,7 @@ inline Result analyse
     const scalar rms = Foam::sqrt(var);
 
     // integral time scale: sum the ACF up to the lag before its first non-positive
-    // value (first-zero-crossing truncation, O'Neill et al. 2004; Mora & Obligado 2020)
+    // value (first-zero-crossing truncation, O'Neill et al. 2004; Bergmann et al. 2022)
     scalar T0 = 1.0;
     if (var > VSMALL)
     {
@@ -271,7 +282,7 @@ inline Result analyse
     // segment length scales with the record so that low-frequency content is
     // resolvable; a fixed cap would report the first bin for every long record
     const label L = min(max(label(256), n/8), n/2);
-    if (L >= 8)
+    if (spectrum && L >= 8)
     {
         const label step = max(label(1), L/2);
         const label nfreq = L/2;

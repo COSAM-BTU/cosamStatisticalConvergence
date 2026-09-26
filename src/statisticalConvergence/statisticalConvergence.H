@@ -1,25 +1,30 @@
 /*---------------------------------------------------------------------------*\
   statisticalConvergence functionObject (COSAM)
   In-situ statistical-convergence / stationarity assessment of scalar signals
-  (probe-cell values of a field component) for turbulent CFD.
+  (probe-cell values, patch averages or volume averages of a field component)
+  for turbulent CFD.
 
   Per signal, at write time: MSER-m initial-transient detection, mean, rms,
   autocorrelation integral time scale (T0), effective sample size Neff,
-  autocorrelation-corrected 95% CIs for mean AND rms, dominant frequency (DFT).
+  autocorrelation-corrected 95% CIs for mean AND rms and, with spectrum true,
+  the dominant frequency of a Welch periodogram (direct transform, O(N^2)).
 
-  Convergence decision (autoStop): plateau / range-insensitivity of the running
-  time-mean. The two most-recent, consecutive, disjoint averaging windows of
-  length compareWindow are compared; convergence is declared when their mean
-  difference falls below tolPlateau (relative to max(|mean|, refScale), where
-  refScale is a fixed scale such as a bulk velocity, so it is well defined even
-  for near-zero-mean signals), sustained over
-  stopConsecutive checks. This mirrors the averaging-range insensitivity
-  criterion of Aydinbakar et al., Comput. Mech. (2021) -- "(20T,30T) vs
-  (30T,40T) not significant". The 95% CIs are reported as honest uncertainty
-  but are NOT the stop gate.
+  Convergence decision (autoStop), selected by stopCriterion:
+    plateau  : the two most-recent, consecutive, disjoint averaging windows of
+               length compareWindow agree to within tolPlateau, relative to
+               max(|mean|, refScale); this mirrors the averaging-range
+               insensitivity check of Aydinbakar et al., Comput. Mech. (2021).
+    interval : the 95% half-width of the mean is below tolInterval, relative to
+               max(|mean|, refScale) (an error target on the reported interval).
+    both     : both tests.
+  With transientMargin > 0 a signal counts as converged only if the MSER
+  minimum lies at least transientMargin batches inside its half-record search
+  limit. refScale may be set per signal. The decision must hold for all gated
+  signals over stopConsecutive successive evaluations after assessAfter.
 
   Reference method: Oliver et al. Phys.Fluids 26:035101 (2014); White 1997 /
-  Wang & Glynn ACM TOMACS (2016). Verified against the Python implementation tools/statConv.py.
+  Wang & Glynn ACM TOMACS (2016). Verified against the Python implementation
+  tools/statConv.py.
 \*---------------------------------------------------------------------------*/
 #ifndef statisticalConvergence_H
 #define statisticalConvergence_H
@@ -42,23 +47,30 @@ class statisticalConvergence
     struct signalData
     {
         word   name;
-        word   mode;                    // "point" (cell probe) or "volAverage"
+        word   mode;                    // "point", "patchAverage" or "volAverage"
         bool   gate;                    // participate in the autoStop decision?
-        point  location;
+        point  location;                // point mode
+        word   patch;                   // patchAverage mode
+        label  patchID;                 // patchAverage mode (-1 if none)
         word   field;
         label  component;               // vector comp; <0 -> magnitude
         label  cell;                    // owning cell on this rank (-1 if none)
+        scalar refScale;                // reference scale of the relative tests
+        bool   fieldChecked;            // existence of the field reported once
         DynamicList<scalar> series;
     };
 
-    // Per-signal analysis outcome (statConvMath result + plateau test)
+    // Per-signal analysis outcome (statConvMath result + stopping tests)
     struct sigResult
     {
         statConvMath::Result r;
         scalar plateauRel;      // |mean(recent win) - mean(previous win)| / max(|mean|,refScale)
         scalar windowSpan;      // time spanned by the two comparison windows (2*compareWindow)
+        scalar hwMean;          // 95% half-width of the mean (absolute)
+        scalar intervalRel;     // hwMean / max(|mean|, refScale)
+        label  limitGap;        // batches between the MSER minimum and the search limit
         bool   ready;           // enough stationary data for two comparison windows
-        bool   converged;       // plateau below tolPlateau AND ready
+        bool   converged;       // stopping test of the selected criterion passed
     };
 
     // Private data
@@ -69,19 +81,23 @@ class statisticalConvergence
     scalar  tolMean_;
     scalar  tolRms_;
     label   minSamples_;
+    bool    spectrum_;          // evaluate the Welch dominant frequency (default false)
 
-    // Auto-stop controls (plateau / range-insensitivity)
+    // Auto-stop controls
     bool    autoStop_;
+    word    stopCriterion_;    // plateau | interval | both
     scalar  compareWindow_;    // length (time units) of EACH of the two consecutive windows
-    scalar  tolPlateau_;       // two-window mean-agreement tol (fraction of refScale/|mean|)
-    scalar  refScale_;         // reference velocity scale U_b (robust for zero-mean)
+    scalar  tolPlateau_;       // two-window mean-agreement tol (fraction of max(|mean|,refScale))
+    scalar  tolInterval_;      // interval target (fraction of max(|mean|,refScale))
+    label   transientMargin_;  // required batches between MSER minimum and search limit
+    scalar  refScale_;         // default reference scale (e.g. bulk velocity)
     scalar  assessAfter_;      // only assess convergence / allow autoStop after this time
     label   stopConsecutive_;  // sustained consecutive converged checks
     label   consecCount_;
 
     // Private members
     scalar    sampleValue(const signalData&) const;
-    sigResult analyse(const signalData&) const;   // statConvMath + plateau test
+    sigResult analyse(const signalData&) const;   // statConvMath + stopping tests
 
 public:
 

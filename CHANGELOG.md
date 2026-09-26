@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.2.0
+
+Safeguards for the stopping rule, patch averages and a transient search whose cost is linear in
+the record. The statistics of fluctuating signals are unchanged: the verifier output on the
+verification records of 1.1.0 is identical, and the transient index agrees with the direct
+evaluation of 1.1.0 on every length of every deposited probe record.
+
+- Stopping rule: new `stopCriterion` (`plateau`, the only test of earlier releases and the
+  default; `interval`, an error target on the 95% half-width of the mean with tolerance
+  `tolInterval`, default `tolMean`; `both`), new `transientMargin` (the minimum of the transient
+  rule must lie at least this many batches inside its half-record search limit), and `refScale`
+  per signal. An unknown criterion is a fatal input error.
+- Signals: new `patchAverage` mode (area-weighted average of a field over a boundary patch, for
+  example the pressure over an inlet); `component -1` (magnitude) now works in every mode. An
+  unknown mode or a missing patch is a fatal input error; a probe found on more than one process
+  and a missing field now trigger warnings.
+- Log: every signal line ends with `nTotal`, `limitGap`, `hwMean` and `intervalRel`; the fields
+  of earlier releases are unchanged, so older parsers keep working.
+- Kernel: the MSER-5 search accumulates the tail variances backwards with Welford's update,
+  O(N) instead of O(N^2) (about 1 ms instead of 19 s for 10^6 samples on one laptop core). It
+  returns the same index as the direct evaluation on fluctuating signals; on an exactly constant
+  signal it returns 0, where the direct evaluation returned a rounding-dependent index. The
+  Welch estimate is now optional (`spectrum`, default `false`, `period=0` in the log when off);
+  `statConvCheck` still computes it.
+- `tools/replayGate.py`: replays the new criteria, margins and per-signal reference scales on
+  logs of any release (`--criterion`, `--tolInterval`, `--margin`, `--refScales`,
+  `--loggedRefScale`); the number of samples is taken from the log of 1.2 or recovered from the
+  time-step lines of older logs.
+- `tools/coverage.py`: new modes `calibration` (coverage binned by the reported `Neff`),
+  `paired` (difference of two correlated records), `twoscale` (two time scales) and `transient`
+  (exponential start-up transient); the default mode and its random stream are unchanged.
+- `tools/statConv.py` uses the same recursive MSER-5 search as the kernel; the docstrings cite
+  Bergmann et al. (2022) for the first-zero-crossing truncation.
+- Tutorial `cavityProbe` shows a patch average, a point magnitude and the new stopping entries;
+  `doc/interface.md` and the README describe the new entries and log fields.
+
 ## 1.1.0
 
 The statistics computed by the function object and `statConvCheck` are unchanged; results

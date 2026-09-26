@@ -1,8 +1,8 @@
 # cosamStatisticalConvergence
 
 An OpenFOAM function object that assesses the **statistical convergence of time-averaged
-quantities while the solver runs**, and can stop the run once the bulk statistics have
-settled.
+quantities while the solver runs**, and can stop the run once a plateau or an error target on
+the reported intervals has been reached.
 
 Unsteady simulations are commonly stopped when residuals stagnate, when a preset number of
 time steps has elapsed, or when the field stops changing to the eye. None of these measures
@@ -20,15 +20,17 @@ intervals for the mean and for the root mean square at every write.
   chi-squared interval for the root mean square. At the `Neff = O(5)` typical of turbulent
   records the Student-*t* interval on the mean is about half as wide again as the normal one
   (the normal quantile understates it by about a third), so the correct quantiles matter.
-- **Welch periodogram** with a segment length that scales with the record.
-- **Signals from the field**: either a single-cell probe or a volume-weighted spatial average
-  of a component or of the magnitude. A spatial average has a far smaller variance, but the
-  average of the velocity magnitude is nearly fixed by the flow rate, so gate on the quantities
-  you report (see the notes on the stopping rule).
-- **Optional auto-stop**: when two consecutive averaging windows of a gated signal agree to
-  within a tolerance, over a number of successive checks, the function object writes and
-  stops the run through the solver time control. This is a plateau test, not an error target;
-  see the notes below before relying on it.
+- **Signals from the field**: the value of a component or of the magnitude in the cell that
+  contains a probe location, its area-weighted average over a boundary patch (for example the
+  pressure over an inlet, to monitor a pressure drop), or its volume-weighted average over the
+  domain. The average of the velocity magnitude is nearly fixed by the flow rate, so gate on the
+  quantities you report (see the notes on the stopping rule).
+- **Optional auto-stop** through the solver time control, on a plateau test (two consecutive
+  averaging windows agree), on an error target (the 95% half-width of the mean is below a
+  tolerance) or on both, with an optional margin on the search limit of the transient rule and
+  a reference scale per signal.
+- **Cost linear in the record** for the transient search (running sums); an optional Welch
+  periodogram (`spectrum true`) is available but costs O(N^2).
 - **A standalone verifier**, `statConvCheck`, compiled from the *same* kernel header as the
   function object, so the code path that is verified is the code path the solver executes.
 
@@ -71,28 +73,40 @@ functions
 
         // --- optional automatic stopping ---
         autoStop        true;
-        assessAfter     15;       // do not assess before this time
-        compareWindow   8;        // length of each averaging window, in time units
-        tolPlateau      0.05;     // window-to-window agreement, times refScale
-        refScale        1;        // scale the tolerance is measured against
-        stopConsecutive 2;        // successive checks that must agree
+        stopCriterion   interval; // plateau | interval | both
+        tolInterval     0.02;     // 95% half-width of the mean < 0.02 max(|mean|, refScale)
+        transientMargin 20;       // MSER minimum at least 20 batches inside its search limit
+        compareWindow   8;        // plateau test: length of each averaging window (time)
+        tolPlateau      0.01;     // plateau test: window-to-window agreement
+        refScale        1;        // default reference scale; may be set per signal
+        assessAfter     15;       // do not stop before this time
+        stopConsecutive 2;        // successive evaluations that must pass
 
         signals
         {
+            pInlet
+            {
+                mode        patchAverage; // area-weighted average over a patch
+                patch       inlet;
+                field       p;
+                refScale    1e-3;         // judge the half-width relative to the mean
+            }
+
             volUmag
             {
                 mode        volAverage;   // volume-weighted average over the domain
                 field       U;
                 component   -1;           // -1 = magnitude
+                autoStopGate false;       // reported, but excluded from the stop decision
             }
 
             probeUy
             {
-                mode        point;        // single-cell probe (the default)
+                mode        point;        // value in the cell containing the location
                 field       U;
                 component   1;
                 location    (0.3 0.3 0.5);
-                autoStopGate false;       // reported, but excluded from the stop decision
+                refScale    1;            // absolute target: 2% of a bulk velocity of 1
             }
         }
     }
@@ -100,12 +114,13 @@ functions
 ```
 
 Each signal is reported at every evaluation with the time, the retained sample count, the
-transient end, the mean, the rms, `Neff`, the two intervals, the period of the largest Welch
-bin and the quantities of the stopping test. `statConvCheck` additionally prints `T0`, the
+transient end, the mean, the rms, `Neff`, the two intervals, the quantities of the stopping tests,
+the number of recorded samples, the distance of the transient estimate from its search limit and
+the absolute half-width of the mean. `statConvCheck` additionally prints `T0`, the
 integral time and the `samplingAdequate` flag. See `doc/interface.md` for every entry.
 
-**Notes on the stopping rule.** The rule is a plateau test of the running mean; it does not
-use the intervals.
+**Notes on the stopping rule.** The plateau test is an averaging-range insensitivity check and
+does not use the intervals; the interval test is an error target on them.
 
 - Gate on the quantities that will be reported, or on bulk quantities that respond to the flow
   features of interest, and use more than one gated signal. The volume average of `|U|` is
@@ -114,18 +129,18 @@ use the intervals.
 - Scale `tolPlateau` to the variability of the gated signals. A tolerance far above their
   window-to-window scatter never fails, and the stop is then fixed by the transient detection.
 - A stop issued while the minimum of the transient rule sits on its half-record search limit is
-  not statistically supported. Version 1.x does not test for this; check it, and replay the
-  rule with other settings, from the log:
-  `python3 tools/replayGate.py log.pimpleFoam --interior`. An interior minimum is necessary but
-  not sufficient: with signals sampled every time step the statistical inefficiency can be
-  hundreds of samples, far more than the batch size of five.
+  not statistically supported; `transientMargin` requires it to lie inside the limit. Every
+  decision can be replayed from the log with other settings, for example
+  `python3 tools/replayGate.py log.pimpleFoam --criterion interval --tolInterval 2 --margin 20`.
+  An interior minimum is necessary but not sufficient: with signals sampled every time step the
+  statistical inefficiency can be hundreds of samples, far more than the batch size of five.
 - `stopConsecutive` counts evaluations, and the evaluation interval follows the function
   object's `writeControl`. With `writeControl timeStep` the physical spacing, and hence the
   stopping time, depends on the time step; use `runTime` or `adjustableRunTime` to evaluate in
   simulated time.
-- The plateau tolerance is relative to `max(|mean|, refScale)`. For a signal whose mean is much
-  smaller than `refScale` (for example a kinematic pressure with `refScale 1`) the test is
-  effectively absolute and easily passed; choose `refScale` for each gated signal accordingly.
+- The tolerances are relative to `max(|mean|, refScale)`. For a signal whose mean is much smaller
+  than `refScale` (for example a kinematic pressure with `refScale 1`) the test is effectively
+  absolute and easily passed; set `refScale` for each gated signal in its own units.
 - The per-signal intervals continue to be reported after the gate has fired, so a run stopped on
   a bulk mean still documents where local statistics remain uncertain.
 
@@ -134,7 +149,7 @@ use the intervals.
 | Case | What it shows | Runtime |
 |---|---|---|
 | `tutorials/arSignal` | Kernel verification on a synthetic AR(1) process with a known integral time scale | < 1 s |
-| `tutorials/cavityProbe` | The function object attached to a small transient case, with both signal modes | a few seconds |
+| `tutorials/cavityProbe` | The function object attached to a small transient case, with point, patch-average and volume-average signals | a few seconds |
 
 ```bash
 cd tutorials/arSignal && ./Allrun
@@ -152,8 +167,8 @@ true `T0` of `1.027 +- 0.088`, that is `19.5 +- 1.7`.
 cd tutorials/cavityProbe && ./Allrun
 ```
 
-`cavityProbe` is the standard lid-driven cavity with the function object attached, monitoring
-both a volume average of `|U|` and a single-cell probe. It exists to show the dictionary and
+`cavityProbe` is the standard lid-driven cavity with the function object attached, monitoring a
+volume average of `|U|`, a probe and a patch average of the pressure. It exists to show the dictionary and
 the log output on a case that runs in seconds, not to demonstrate convergence of a turbulent
 flow.
 
@@ -165,7 +180,8 @@ src/statConvCheck/            standalone verifier built from the same kernel
 tutorials/                    the two cases above
 tools/statConv.py             separate Python implementation of the kernel
 tools/verifyThirdParty.py     check against statsmodels (autocorrelation) and scipy
-tools/coverage.py             coverage of the intervals on synthetic AR(1) records
+tools/coverage.py             coverage of the intervals on synthetic records (AR(1), calibration
+                              by reported Neff, two time scales, transient, paired differences)
 tools/replayGate.py           replay and audit the stopping rule from a solver log
 tools/genUduct.py             blockMeshDict generator for the U-duct case
 tools/gci.py                  grid-convergence index (Celik et al. 2008)
@@ -189,8 +205,9 @@ Agreement between implementations does not show that the intervals cover at the 
 `tools/coverage.py` measures the coverage on stationary AR(1) records. With `T0 = 468` samples
 and records of 1 to 4.5 `T0` the tool reports a median `Neff` of 5.5 to 8.7, and the 95%
 interval of the mean covers 62 to 83% (42 to 70% after MSER truncation); the coverage reaches
-93% at 50 `T0` and the nominal 95% only near 100 `T0`. Treat a small `Neff` as a likely
-overestimate.
+93% at 50 `T0` and the nominal 95% only near 100 `T0`. Tabulated by the reported `Neff`
+(`--mode calibration`), the coverage is lowest for records that report `Neff` between 5 and 25.
+Treat a small `Neff` as a likely overestimate.
 
 The U-duct case dictionaries, the probe records and the data behind the examples are deposited
 separately on Zenodo (doi:10.5281/zenodo.22880129).
