@@ -19,8 +19,12 @@
     both     : both tests.
   With transientMargin > 0 a signal counts as converged only if the MSER
   minimum lies at least transientMargin batches inside its half-record search
-  limit. refScale may be set per signal. The decision must hold for all gated
-  signals over stopConsecutive successive evaluations after assessAfter.
+  limit, and with minNeff > 0 only if its effective sample size reaches
+  minNeff. refScale and minNeff may be set per signal. The decision must hold
+  for all gated signals over stopConsecutive successive evaluations after
+  assessAfter. With autoStop false the decision is still evaluated and logged,
+  and the fields listed in writeFieldsAtCriterion (e.g. UMean, pMean) are
+  written when the criterion is first met, while the run continues.
 
   Reference method: Oliver et al. Phys.Fluids 26:035101 (2014); White 1997 /
   Wang & Glynn ACM TOMACS (2016). Verified against the Python implementation
@@ -56,6 +60,7 @@ class statisticalConvergence
         label  component;               // vector comp; <0 -> magnitude
         label  cell;                    // owning cell on this rank (-1 if none)
         scalar refScale;                // reference scale of the relative tests
+        scalar minNeff;                 // minimum effective sample size (0 = off)
         bool   fieldChecked;            // existence of the field reported once
         DynamicList<scalar> series;
     };
@@ -91,6 +96,9 @@ class statisticalConvergence
     scalar  tolInterval_;      // interval target (fraction of max(|mean|,refScale))
     label   transientMargin_;  // required batches between MSER minimum and search limit
     scalar  refScale_;         // default reference scale (e.g. bulk velocity)
+    scalar  minNeff_;          // default minimum effective sample size (0 = off)
+    wordList writeFieldsAtCriterion_; // written when the criterion is first met (autoStop false)
+    bool    criterionMet_;     // criterion met at least once
     scalar  assessAfter_;      // only assess convergence / allow autoStop after this time
     label   stopConsecutive_;  // sustained consecutive converged checks
     label   consecCount_;

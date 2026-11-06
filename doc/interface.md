@@ -21,13 +21,15 @@ it reports. Defaults are those compiled into the code (release 1.2).
 
 | Entry | Type | Default | Meaning |
 |---|---|---|---|
-| `autoStop` | bool | `false` | Enable the stopping test and the write-and-stop. |
+| `autoStop` | bool | `false` | Enable the write-and-stop. With `false` the stopping test is still evaluated and logged. |
 | `stopCriterion` | word | `plateau` | `plateau`, `interval` or `both` (see below). Any other value is a fatal input error. |
 | `compareWindow` | scalar | `10` | Length `w` of each averaging window of the plateau test, in time units. |
 | `tolPlateau` | scalar | `0.05` | Two consecutive windows agree when their means differ by less than `tolPlateau * max(|mean|, refScale)`. |
 | `tolInterval` | scalar | `tolMean` | Error target: the 95% half-width of the mean must be below `tolInterval * max(|mean|, refScale)`. |
 | `transientMargin` | label | `0` | If positive, a signal counts as converged only when the minimum of the transient rule lies at least this many batches inside its half-record search limit (`limitGap >= transientMargin`). |
+| `minNeff` | scalar | `0` | If positive, a signal counts as converged only when its effective sample size `Neff` reaches this value; can be overridden per signal. |
 | `refScale` | scalar | `1` | Default reference scale of the relative tests; can be overridden per signal. |
+| `writeFieldsAtCriterion` | wordList | `()` | With `autoStop false`, fields written when the stopping criterion is first met (for example `(UMean pMean)`); the run continues. |
 | `assessAfter` | scalar | `0` | Simulated time before which no stop can be issued. It does not constrain the comparison windows, which depend only on the detected transient. |
 | `stopConsecutive` | label | `2` | Number of successive evaluations at which all gated signals must pass before the run is stopped. |
 
@@ -52,7 +54,15 @@ the rule has not found the end of the transient. Use `transientMargin` to requir
 inside the limit; an interior minimum is necessary but not sufficient, because the rule also
 returns interior minima that remove large parts of strongly correlated stationary records. Use
 more than one gated signal: a single signal whose transient is misjudged, or that is nearly
-steady, can otherwise trigger an early stop.
+steady, can otherwise trigger an early stop. Use `minNeff` (for example 25) to withhold the stop
+until each gated signal has enough effective samples: below about 25 the intervals undercover, and
+a false plateau of the initial state, for example in a run started from a steady solution, can
+pass the error target with an interior minimum.
+
+With `autoStop false` the counter is kept and the line `statConv: CONVERGED (...) ... autoStop
+false -> the run continues; criterion first met at t=...` is written the first time the criterion
+holds (later passes omit the time); the fields of `writeFieldsAtCriterion` are written at that
+time, so the result at the stop can be compared with that of the continued run.
 
 Every quantity that enters these tests is logged, so the decisions of a completed run can be
 replayed offline for other tolerances, reference scales, margins and criteria:
@@ -73,6 +83,7 @@ Each entry of `signals` is a dictionary whose keyword is the signal name.
 | `location` | point | — | Probe position; required in `point` mode. The containing cell is found once, at construction. |
 | `patch` | word | — | Patch name; required in `patchAverage` mode (a missing patch is a fatal input error). The boundary values of the field on the patch are averaged, for example the pressure over an inlet to monitor a pressure drop. |
 | `refScale` | scalar | top-level `refScale` | Reference scale of this signal in the relative tests, in the units of the signal. |
+| `minNeff` | scalar | top-level `minNeff` | Minimum effective sample size of this signal for it to count as converged. |
 | `autoStopGate` | bool | `true` | Whether this signal participates in the stop decision. Signals with `false` are still reported. |
 
 A warning is issued when a probe location is found in no cell, when it is found on more than one

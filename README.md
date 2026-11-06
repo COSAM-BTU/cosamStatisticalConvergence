@@ -76,6 +76,7 @@ functions
         stopCriterion   interval; // plateau | interval | both
         tolInterval     0.02;     // 95% half-width of the mean < 0.02 max(|mean|, refScale)
         transientMargin 20;       // MSER minimum at least 20 batches inside its search limit
+        minNeff         25;       // and at least 25 effective samples (0 = off)
         compareWindow   8;        // plateau test: length of each averaging window (time)
         tolPlateau      0.01;     // plateau test: window-to-window agreement
         refScale        1;        // default reference scale; may be set per signal
@@ -141,6 +142,14 @@ does not use the intervals; the interval test is an error target on them.
 - The tolerances are relative to `max(|mean|, refScale)`. For a signal whose mean is much smaller
   than `refScale` (for example a kinematic pressure with `refScale 1`) the test is effectively
   absolute and easily passed; set `refScale` for each gated signal in its own units.
+- The intervals undercover when `Neff` is small (coverage of about 0.65 to 0.85 for a reported
+  `Neff` below 25 on autoregressive test records), and a run started from a steady solution can
+  show a false plateau of its initial state that passes an error target with an interior MSER
+  minimum. `minNeff` withholds the stop until each gated signal has enough effective samples; a
+  settling time `assessAfter` beyond the start-up of the flow is a second guard.
+- With `autoStop false` the decision is still evaluated and logged, and
+  `writeFieldsAtCriterion (UMean pMean);` writes the mean fields when the criterion is first met,
+  so the stopped result can be compared with that of a longer run.
 - The per-signal intervals continue to be reported after the gate has fired, so a run stopped on
   a bulk mean still documents where local statistics remain uncertain.
 

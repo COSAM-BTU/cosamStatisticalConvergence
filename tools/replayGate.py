@@ -21,7 +21,7 @@ below the tolerance; a counter increases at every evaluation at which t >= asses
 all gating signals are converged, and is reset otherwise; the run stops when the counter
 reaches stopConsecutive. The replay also evaluates the criteria of release 1.2 (an error
 target on the 95% interval of the mean, a margin on the MSER search limit, a reference scale
-per signal) on logs of any release, because every quantity they need is logged or follows
+per signal, a minimum effective sample size) on logs of any release, because every quantity they need is logged or follows
 from the logged mean, rms and Neff. Variants in the window length, the batch size or the
 search range cannot be replayed, because only the window difference at the configured window
 is logged, and none is logged while a signal is not ready.
@@ -39,6 +39,8 @@ Options
                        time step; use --sampleInterval if the function object sampled every
                        n-th step).
   --interior           same as --margin 1
+  --minNeff n          require the logged effective sample size of every gating signal to
+                       reach n (default 0 = off)
   --loggedRefScale u   reference scale used in the run (default 1)
   --refScales a,b      reference scale for each gating signal in the replay (default: the
                        logged one); the logged window differences are rescaled accordingly
@@ -167,7 +169,7 @@ def half_width(s):
 
 def replay(step_times, evals, gates, tol, assess_after, consecutive, interior,
            sample_interval=1, trace=None, criterion="plateau", tol_interval=1.0,
-           margin=None, ref_scales=None, logged_ref_scale=1.0):
+           margin=None, ref_scales=None, logged_ref_scale=1.0, min_neff=0.0):
     """Replay the rule; tolerances in percent. Returns the stop time or None."""
     if margin is None:
         margin = 1 if interior else 0
@@ -188,6 +190,7 @@ def replay(step_times, evals, gates, tol, assess_after, consecutive, interior,
                 n_total = s["nTotal"] or n_samples(step_times, s["t"], sample_interval)
                 gap = limit_gap(n_total, s["nStat"])
             margin_ok = margin <= 0 or gap >= margin
+            neff_ok = min_neff <= 0 or s["Neff"] >= min_neff
             denom = max(abs(s["mean"]), ref[g])
             plateau = (s["plateau"] * max(abs(s["mean"]), logged_ref_scale) / denom
                        if s["ready"] else float("inf"))
@@ -195,11 +198,11 @@ def replay(step_times, evals, gates, tol, assess_after, consecutive, interior,
             plateau_ok = s["ready"] and plateau < tol
             interval_ok = criterion != "plateau" and interval < tol_interval
             if criterion == "interval":
-                conv = interval_ok and margin_ok
+                conv = interval_ok and margin_ok and neff_ok
             elif criterion == "both":
-                conv = plateau_ok and interval_ok and margin_ok
+                conv = plateau_ok and interval_ok and margin_ok and neff_ok
             else:
-                conv = plateau_ok and margin_ok
+                conv = plateau_ok and margin_ok and neff_ok
             flags.append((s["ttr"], s["ready"], plateau, interval, gap, conv))
             ok = ok and conv
         count = count + 1 if ok else 0
@@ -230,6 +233,7 @@ def main():
     ap.add_argument("--tolInterval", type=float, default=1.0)
     ap.add_argument("--margin", type=int, default=None)
     ap.add_argument("--interior", action="store_true")
+    ap.add_argument("--minNeff", type=float, default=0.0)
     ap.add_argument("--loggedRefScale", type=float, default=1.0)
     ap.add_argument("--refScales", default=None)
     ap.add_argument("--assessAfter", type=float, default=15.0)
@@ -245,7 +249,7 @@ def main():
     t_stop = replay(step_times, evals, gates, a.tol, a.assessAfter, a.consecutive,
                     a.interior, a.sampleInterval, a.trace, criterion=a.criterion,
                     tol_interval=a.tolInterval, margin=a.margin, ref_scales=refs,
-                    logged_ref_scale=a.loggedRefScale)
+                    logged_ref_scale=a.loggedRefScale, min_neff=a.minNeff)
     last = next((ev[gates[0]]["t"] for ev in reversed(evals) if gates[0] in ev), None)
     if t_stop is None:
         print(f"no stop within the logged record (last evaluation t = {last})")

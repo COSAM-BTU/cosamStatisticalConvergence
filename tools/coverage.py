@@ -30,13 +30,18 @@ Usage:
   python3 coverage.py --mode paired --rho 0.999 --seed 5            # paired differences
   python3 coverage.py --mode twoscale --seed 6                      # two time scales (ratio 10)
   python3 coverage.py --mode transient --seed 7                     # exponential transient
+  python3 coverage.py --mode estimators --seed 8                    # other estimators of T0
 
 Modes other than ar1: 'calibration' draws N/T0 log-uniformly between 1 and 100 and tabulates
 the coverage by the effective sample size that the tool reports; 'paired' applies the interval
 to the difference of two correlated AR(1) records (correlation rho) and compares it with the
 combined half-width of the two unpaired means; 'twoscale' uses the sum of two AR(1) records of
 equal variance with T0 = 468 and 46.8 samples; 'transient' adds an exponential transient of
-amplitude 3 sigma and decay length T0 to a stationary record and applies MSER-5 first.
+amplitude 3 sigma and decay length T0 to a stationary record and applies MSER-5 first;
+'estimators' compares, without MSER, the coverage of the mean interval with the estimator of the
+tool, the same estimator with the autocorrelation formed about the true mean, Geyer's initial
+positive sequence, Sokal's self-consistent window (c = 6), a fitted AR(1) model, and batch means
+with 10 and 20 batches (Student t with n_b - 1 degrees of freedom).
 Options: --T0, --ratios (list of N/T0), --reps, --seed, --csv <file>
 """
 import argparse
@@ -158,6 +163,64 @@ def cover(xs, T0true, mu=0.0):
     return abs(m - mu) <= hw, abs(m2 - mu) <= hw2, len(xs) / th, hw
 
 
+def acf_about(x, mu, maxlag):
+    """Autocorrelation about a given mean, normalized to rho(0) = 1."""
+    x = np.asarray(x, float) - mu
+    n = len(x)
+    nfft = 1 << (2 * n - 1).bit_length()
+    f = np.fft.rfft(x, nfft)
+    r = np.fft.irfft(f * np.conj(f), nfft)[: maxlag + 1]
+    return r / r[0] if r[0] > 0 else np.zeros(maxlag + 1)
+
+
+def t0_estimates(x, mu_true=0.0):
+    """Statistical inefficiency by several estimators (dict name -> T0hat)."""
+    n = len(x)
+    maxlag = min(n - 2, max(50, n // 4))
+    out = {"tool": t0_hat(x)}
+    r = acf_about(x, mu_true, maxlag)                 # about the true mean, first zero crossing
+    neg = np.nonzero(r[1:] <= 0)[0]
+    k = neg[0] + 1 if len(neg) else len(r)
+    out["tool, true mean"] = 1.0 + 2.0 * float(np.sum(r[1:k]))
+    r = acf_about(x, np.mean(x), maxlag)              # about the sample mean, rho(0) = 1
+    g = r[0: 2 * (len(r) // 2)].reshape(-1, 2).sum(axis=1)   # Gamma_k = rho(2k) + rho(2k+1)
+    neg = np.nonzero(g <= 0)[0]
+    kk = neg[0] if len(neg) else len(g)
+    out["Geyer IPS"] = max(-1.0 + 2.0 * float(np.sum(g[:kk])), 1.0)
+    c = 1.0 + 2.0 * np.cumsum(r[1:])                  # T0(M) for M = 1, 2, ...
+    ok = np.nonzero(np.arange(1, len(r)) >= 6.0 * c / 2.0)[0]
+    out["Sokal c = 6"] = max(float(c[ok[0]]) if len(ok) else float(c[-1]), 1.0)
+    phi = min(max(r[1], -0.999), 0.999999)
+    out["AR(1) fit"] = (1.0 + phi) / (1.0 - phi)
+    return out
+
+
+def estimators(T0, ratio, reps, rng):
+    """Coverage of the 95% interval of the mean (true mean 0) with several estimators, no MSER."""
+    n = int(round(ratio * T0))
+    names = ["tool", "tool, true mean", "Geyer IPS", "Sokal c = 6", "AR(1) fit",
+             "batch means, 10", "batch means, 20"]
+    hits = {k: 0 for k in names}
+    neff = {k: [] for k in names}
+    for _ in range(reps):
+        x = ar1(n, T0, rng)
+        m = float(np.mean(x))
+        sd = float(np.std(x, ddof=1))
+        for k, th in t0_estimates(x).items():
+            ne = n / th
+            df = max(ne - 1.0, 0.5)
+            hits[k] += abs(m) <= tdist.ppf(0.975, df) * sd / math.sqrt(ne)
+            neff[k].append(ne)
+        for nb in (10, 20):
+            L = n // nb
+            b = x[: nb * L].reshape(nb, L).mean(axis=1)
+            hw = tdist.ppf(0.975, nb - 1) * float(np.std(b, ddof=1)) / math.sqrt(nb)
+            hits[f"batch means, {nb}"] += abs(float(np.mean(b))) <= hw
+            neff[f"batch means, {nb}"].append(float("nan"))
+    return {k: (hits[k] / reps, float(np.nanmedian(neff[k])) if k.startswith(("tool", "Geyer",
+            "Sokal", "AR")) else float("nan")) for k in names}
+
+
 def calibration(T0, reps, rng, lo=1.0, hi=100.0):
     """Coverage of the mean interval binned by the reported Neff, N/T0 log-uniform."""
     edges = [3, 5, 7, 10, 15, 25, 50, 100, 1e9]
@@ -244,7 +307,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--csv", default=None)
     ap.add_argument("--mode", default="ar1",
-                    choices=("ar1", "calibration", "paired", "twoscale", "transient"))
+                    choices=("ar1", "calibration", "paired", "twoscale", "transient", "estimators"))
     ap.add_argument("--rho", type=float, default=0.999)
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
@@ -281,6 +344,15 @@ def other_modes(a, rng):
         for r in calibration(T0, a.reps, rng):
             print(f"  {'yes' if r['mser'] else ' no'}   [{r['neff_lo']:g}, {r['neff_hi']:g})"
                   f"  {r['n']:9d}  {r['cover']:11.3f}  {r['true_ratio_median']:16.2f}")
+        return 0
+    if a.mode == "estimators":
+        ratios = a.ratios if a.ratios != [1, 2, 3, 4.5, 10, 20, 50, 100] else [1, 2, 4.5, 10, 20, 50, 100]
+        print(f"AR(1), T0 = {T0:g}, {a.reps} realizations per record length, seed {a.seed}, no MSER; "
+              "coverage of the 95% interval of the mean (median reported N_eff)")
+        for ratio in ratios:
+            r = estimators(T0, ratio, a.reps, rng)
+            print(f"N/T0={ratio:g}: " + "; ".join(
+                f"{k} {c:.3f}" + (f" ({ne:.1f})" if ne == ne else "") for k, (c, ne) in r.items()))
         return 0
     ratios = a.ratios if a.ratios != [1, 2, 3, 4.5, 10, 20, 50, 100] else [4.5, 10, 20, 50, 100]
     for ratio in ratios:

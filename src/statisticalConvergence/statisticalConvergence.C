@@ -45,6 +45,9 @@ Foam::functionObjects::statisticalConvergence::statisticalConvergence
     tolInterval_(0.01),
     transientMargin_(0),
     refScale_(1.0),
+    minNeff_(0.0),
+    writeFieldsAtCriterion_(),
+    criterionMet_(false),
     assessAfter_(0.0),
     stopConsecutive_(2),
     consecCount_(0)
@@ -72,6 +75,10 @@ bool Foam::functionObjects::statisticalConvergence::read(const dictionary& dict)
     tolInterval_     = dict.getOrDefault<scalar>("tolInterval", tolMean_);
     transientMargin_ = dict.getOrDefault<label>("transientMargin", 0);
     refScale_        = dict.getOrDefault<scalar>("refScale", 1.0);
+    minNeff_         = dict.getOrDefault<scalar>("minNeff", 0);
+    writeFieldsAtCriterion_ =
+        dict.getOrDefault<wordList>("writeFieldsAtCriterion", wordList());
+    criterionMet_    = false;
     assessAfter_     = dict.getOrDefault<scalar>("assessAfter", 0);
     stopConsecutive_ = dict.getOrDefault<label>("stopConsecutive", 2);
     consecCount_     = 0;
@@ -102,6 +109,7 @@ bool Foam::functionObjects::statisticalConvergence::read(const dictionary& dict)
         s.component    = sd.getOrDefault<label>("component", 0);
         s.gate         = sd.getOrDefault<bool>("autoStopGate", true);
         s.refScale     = sd.getOrDefault<scalar>("refScale", refScale_);
+        s.minNeff      = sd.getOrDefault<scalar>("minNeff", minNeff_);
         s.location     = point::zero;
         s.patchID      = -1;
         s.cell         = -1;
@@ -164,6 +172,7 @@ bool Foam::functionObjects::statisticalConvergence::read(const dictionary& dict)
         << ", tolInterval=" << tolInterval_
         << ", transientMargin=" << transientMargin_
         << ", refScale=" << refScale_
+        << ", minNeff=" << minNeff_
         << ", assessAfter=" << assessAfter_
         << ", stopConsecutive=" << stopConsecutive_ << endl;
 
@@ -328,6 +337,9 @@ Foam::functionObjects::statisticalConvergence::analyse
     const bool marginOk =
         (transientMargin_ <= 0) || (out.limitGap >= transientMargin_);
 
+    // ---- minimum effective sample size of the retained record ----
+    const bool neffOk = (sig.minNeff <= 0) || (r.Neff >= sig.minNeff);
+
     // ---- error target: 95% half-width of the mean (as in statConvMath) ----
     {
         const scalar nu = max(r.Neff - 1.0, scalar(0.5));
@@ -362,15 +374,15 @@ Foam::functionObjects::statisticalConvergence::analyse
     const bool intervalOk = (out.intervalRel < tolInterval_);
     if (stopCriterion_ == "interval")
     {
-        out.converged = intervalOk && marginOk;
+        out.converged = intervalOk && marginOk && neffOk;
     }
     else if (stopCriterion_ == "both")
     {
-        out.converged = plateauOk && intervalOk && marginOk;
+        out.converged = plateauOk && intervalOk && marginOk && neffOk;
     }
     else
     {
-        out.converged = plateauOk && marginOk;
+        out.converged = plateauOk && marginOk && neffOk;
     }
 
     const scalar tEnd =
@@ -415,34 +427,43 @@ bool Foam::functionObjects::statisticalConvergence::write()
     const bool assessing = (mesh_.time().value() >= assessAfter_);
     const bool allConverged = assessing && (nSig > 0 && nConv == nSig);
     if (allConverged) ++consecCount_; else consecCount_ = 0;
+    const bool criterionMet = allConverged && consecCount_ >= stopConsecutive_;
 
-    if (autoStop_)
+    if (!assessing)
     {
-        if (!assessing)
+        if (autoStop_)
         {
             Info<< "  statConv: settling phase (t < assessAfter=" << assessAfter_
                 << "), convergence assessment not yet active." << endl;
         }
-        else if (allConverged && consecCount_ >= stopConsecutive_)
+    }
+    else if (criterionMet)
+    {
+        Info<< "  statConv: CONVERGED (" << stopCriterion_ << ") -- all "
+            << nSig << " signal(s), " << consecCount_ << " consecutive checks";
+        if (stopCriterion_ != "interval")
         {
-            Info<< "  statConv: CONVERGED (" << stopCriterion_ << ") -- all "
-                << nSig << " signal(s), " << consecCount_ << " consecutive checks";
-            if (stopCriterion_ != "interval")
-            {
-                Info<< ", two consecutive " << compareWindow_
-                    << "-window means agree to < " << tolPlateau_*100
-                    << "% of max(|mean|, refScale)";
-            }
-            if (stopCriterion_ != "plateau")
-            {
-                Info<< ", 95% half-width of the mean < " << tolInterval_*100
-                    << "% of max(|mean|, refScale)";
-            }
-            if (transientMargin_ > 0)
-            {
-                Info<< ", MSER minimum at least " << transientMargin_
-                    << " batches inside the search limit";
-            }
+            Info<< ", two consecutive " << compareWindow_
+                << "-window means agree to < " << tolPlateau_*100
+                << "% of max(|mean|, refScale)";
+        }
+        if (stopCriterion_ != "plateau")
+        {
+            Info<< ", 95% half-width of the mean < " << tolInterval_*100
+                << "% of max(|mean|, refScale)";
+        }
+        if (transientMargin_ > 0)
+        {
+            Info<< ", MSER minimum at least " << transientMargin_
+                << " batches inside the search limit";
+        }
+        if (minNeff_ > 0)
+        {
+            Info<< ", Neff >= " << minNeff_;
+        }
+
+        if (autoStop_)
+        {
             Info<< ". autoStop -> writing fields and ending run at t="
                 << mesh_.time().value() << endl;
 
@@ -450,10 +471,39 @@ bool Foam::functionObjects::statisticalConvergence::write()
         }
         else
         {
-            Info<< "  statConv: not converged yet (converged signals "
-                << nConv << "/" << nSig << ", consecutive "
-                << consecCount_ << "/" << stopConsecutive_ << ")." << endl;
+            Info<< ". autoStop false -> the run continues";
+            if (!criterionMet_)
+            {
+                Info<< "; criterion first met at t=" << mesh_.time().value();
+            }
+            Info<< "." << endl;
+
+            if (!criterionMet_)
+            {
+                for (const word& fieldName : writeFieldsAtCriterion_)
+                {
+                    if (mesh_.foundObject<regIOobject>(fieldName))
+                    {
+                        mesh_.lookupObject<regIOobject>(fieldName).write();
+                        Info<< "  statConv: wrote " << fieldName << " at t="
+                            << mesh_.time().value() << endl;
+                    }
+                    else
+                    {
+                        WarningInFunction
+                            << "field " << fieldName << " not found; not written."
+                            << endl;
+                    }
+                }
+            }
         }
+        criterionMet_ = true;
+    }
+    else
+    {
+        Info<< "  statConv: not converged yet (converged signals "
+            << nConv << "/" << nSig << ", consecutive "
+            << consecCount_ << "/" << stopConsecutive_ << ")." << endl;
     }
 
     return true;
