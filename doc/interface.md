@@ -80,7 +80,7 @@ Each entry of `signals` is a dictionary whose keyword is the signal name.
 | `mode` | word | `point` | `point` for the value in the cell that contains a location, `patchAverage` for the area-weighted average over a boundary patch, `volAverage` for the volume-weighted average over the domain. Any other value is a fatal input error. |
 | `field` | word | — | Name of a registered `volScalarField` or `volVectorField`. |
 | `component` | label | `0` | Vector component; `-1` selects the magnitude (all modes). Ignored for scalar fields. |
-| `location` | point | — | Probe position; required in `point` mode. The containing cell is found once, at construction. |
+| `location` | point | — | Probe position; required in `point` mode. The containing cell is found once, at construction. The value is not interpolated: where that cell is large compared with the length over which the mean varies, as on a centerline between two wide cells of a strongly graded grid, the signal is that of the cell center, which can differ from the interpolated value at the location (check with a `probes` function object using `interpolationScheme cellPoint`). |
 | `patch` | word | — | Patch name; required in `patchAverage` mode (a missing patch is a fatal input error). The boundary values of the field on the patch are averaged, for example the pressure over an inlet to monitor a pressure drop. |
 | `refScale` | scalar | top-level `refScale` | Reference scale of this signal in the relative tests, in the units of the signal. |
 | `minNeff` | scalar | top-level `minNeff` | Minimum effective sample size of this signal for it to count as converged. |
