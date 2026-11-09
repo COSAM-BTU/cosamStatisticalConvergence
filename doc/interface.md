@@ -62,7 +62,10 @@ pass the error target with an interior minimum.
 With `autoStop false` the counter is kept and the line `statConv: CONVERGED (...) ... autoStop
 false -> the run continues; criterion first met at t=...` is written the first time the criterion
 holds (later passes omit the time); the fields of `writeFieldsAtCriterion` are written at that
-time, so the result at the stop can be compared with that of the continued run.
+time, so the result at the stop can be compared with that of the continued run. They are written
+into the time directory of that time step; if it is also a regular write time and the case uses
+`purgeWrite`, the directory is deleted with the other old write times, so set `purgeWrite 0` or an
+evaluation interval that does not coincide with the write interval.
 
 Every quantity that enters these tests is logged, so the decisions of a completed run can be
 replayed offline for other tolerances, reference scales, margins and criteria:
