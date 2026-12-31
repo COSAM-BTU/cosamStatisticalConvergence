@@ -1,0 +1,30 @@
+{
+  "title": "cosamStatisticalConvergence",
+  "upload_type": "software",
+  "description": "<p>An OpenFOAM function object that estimates the sampling uncertainty of time-averaged quantities while the solver runs and can stop the run on a plateau test, on an error target or on both.</p><p>For each monitored signal it locates the end of the initial transient with the batched marginal-standard-error rule (MSER-5), estimates the integral time scale from the autocorrelation and the effective sample size that follows from it, and forms 95% confidence intervals for the mean (Student-t) and for the root mean square (chi-squared). Signals are point values, area-weighted averages over a boundary patch or volume-weighted averages of a field component or magnitude. The stopping rule can require a margin on the search limit of the transient rule and a minimum effective sample size, and every quantity that enters a decision is logged, so that decisions can be replayed offline.</p><p>The package also contains a standalone verifier compiled from the same kernel header, a separate Python implementation, Monte Carlo coverage studies of the intervals, a replay tool for the stopping rule, a mesh generator for the strongly curved U-duct and two tutorials.</p><p>Accompanying manuscript: L. Aydinbakar, In-Situ Estimation of Sampling Uncertainty in Unsteady RANS Simulations with OpenFOAM: Application to Separated Flow in a Strongly Curved Duct.</p><p>This offering is not approved or endorsed by OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com, and owner of the OPENFOAM&reg; and OpenCFD&reg; trade marks.</p>",
+  "creators": [
+    {
+      "name": "Aydınbakar, Levent",
+      "affiliation": "Bursa Technical University",
+      "orcid": "0000-0002-8820-9874"
+    }
+  ],
+  "license": "gpl-3.0-or-later",
+  "keywords": [
+    "OpenFOAM",
+    "statistical convergence",
+    "uncertainty quantification",
+    "sampling uncertainty",
+    "effective sample size",
+    "autocorrelation",
+    "function object",
+    "unsteady RANS"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/COSAM-BTU/cosamStatisticalConvergence",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

@@ -223,8 +223,10 @@ separately on Zenodo (doi:10.5281/zenodo.22880129).
 
 ## Citation
 
-If you use this software, please cite the Zenodo archive. A paper describing the software is in
-preparation; this section will be updated when it is published.
+If you use this software, please cite the Zenodo archive. The software and its application are
+described in the manuscript "In-Situ Estimation of Sampling Uncertainty in Unsteady RANS
+Simulations with OpenFOAM: Application to Separated Flow in a Strongly Curved Duct"
+(L. Aydinbakar); this section will be updated when it is published.
 
 ```bibtex
 @misc{aydinbakar26statconvcode,
